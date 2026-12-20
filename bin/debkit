@@ -1,0 +1,191 @@
+#!/bin/python
+import questionary
+import argparse
+import os
+import sys
+import shutil
+from questionary import Choice
+from rich.console import Console
+from loguru import logger
+import debkit
+        
+logger.remove()
+if os.path.isdir(os.path.expanduser("~/.debkit")):
+    logger.add(os.path.expanduser("~/.debkit/debkit.log"))
+else:
+    os.mkdir(os.path.expanduser("~/.debkit"))
+    logger.add(os.path.expanduser("~/.debkit/debkit.log"))
+logger.add(sys.stderr, level="ERROR")
+console = Console()
+def init(args):
+    a = debkit.path.get_path(".dkp")
+    folder = "."
+    if args.folder:
+        folder = args.folder
+    if args.remove_dkp:
+        logger.info("REMOVE_FOLDER MODE ACTIVATED")
+        asker = questionary.confirm(
+                "Você deseja deletar o projeto? (Nota: ele não deletará os arquivos do deb.",
+                default=True
+        ).ask()
+        if asker:
+            
+            logger.info("DELETING FOLDERS")
+            console.print("[red]DELETING FOLDERS...[/]")
+            shutil.rmtree(f"{folder}/{a.path}")
+            sys.exit(0)
+        else:
+            logger.warning("DELETE CANCELATED")
+            console.print("[yellow]DELETE CANCELATED[/]")
+            sys.exit(1)
+    
+    project = debkit.sdk.ProjectNewSdk(f"{folder}")
+    #os.mkdir(f"{folder}/{a.path}")
+    #os.mkdir(f"{args.folder}/.dkp")
+    
+
+def make(args):
+    folder = args.folder.removesuffix("/") 
+
+    f_need = [
+            "DEBIAN",
+            "data",
+            "data/data",
+            "data/data/com.termux",
+            "data/data/com.termux/files"
+    ]
+    if os.path.isdir(f"{folder}/.dkp"):
+        pass
+    else:
+        logger.error("This folder is not a dkp project.")
+        console.print("Critical:[red]This folder is not a dkp project.[/]")
+        console.print("Please use 'debkit init' to init the folder.")
+        sys.exit(1)
+    # folder = args.folder.removesuffix("/")
+    if args.verbose:
+        logger.add(sys.stderr)
+    if args.remove_folder:
+        for i in f_need:
+            if os.path.exists(f"{folder}/{i}"):
+                shutil.rmtree(f"{folder}/{i}")
+    logger.info("starting make...")
+    console.print("[blue] Welcome to deb maker! [/]")
+    name = questionary.text("1.What's Deb's name?").ask()
+    ver = questionary.text("2.What version of the deb file is it?").ask()
+    archs = questionary.select(
+            "3.What is the architecture of Deb?",   
+            choices=[
+                Choice("All"),
+                Choice("64 bits"),
+                Choice("x86-64"),
+                Choice("32 bits")
+            ]).ask()
+    arch = ""
+    match archs:
+        case "64 bits":
+            arch = "aarch64"
+        case "x86-64":
+            arch = "amd64"
+        case "32 bits":
+            arch = "armhf"
+        case _:
+            arch = "all"
+    maint = questionary.text("4.What's the Maintainer of the deb?").ask()
+    email = questionary.text("5.What's the Maintainer email of the deb?").ask()
+    depends = questionary.text("6.What are the dependencies of Deb? (separe with ',')").ask()
+    desrc = questionary.text("7. What is the description of the deb?").ask()
+    logger.info("creating folders...")
+    
+    try:
+        #folder = args.folder.removesuffix("/")
+        logger.debug("Debug:{folder}")
+        for i in f_need:
+            logger.debug(f"making {folder}/{i}...")
+            if not os.path.exists(f"{folder}/{i}"):
+                os.mkdir(f"{folder}/{i}")
+                logger.debug(f"{folder}/{i} was created!")
+            else:
+                logger.debug(f"{folder}/{i} already exists")
+    except Exception as e:
+        logger.error(f"Error:{e}")
+        sys.exit(1)
+    logger.info("creating control..")
+    try:
+        with open(f"{folder}/DEBIAN/control", "w") as f:
+            kk = f"""Package: {name}
+            Version: {ver}
+            Architecture: {arch}
+            Maintainer: {maint} <{email}>
+            Depends: {depends}
+            Description: {desrc}"""
+            f.write(kk)
+            logger.info("Writed!")
+        logger.info("Done!")
+        console.print(f"The control file is in {folder}/DEBIAN/control")
+    except Exception as e:
+        logger.error(f"Error:{e}")
+        logger.remove()
+        exit(1)
+    logger.remove()
+    exit(0)
+    
+def parser_cmd():
+    logger.info("adding parser..")
+    parser = argparse.ArgumentParser(
+            prog="debkit",
+            description="Criador de debs"
+    )
+    subparsers = parser.add_subparsers(
+            dest="command",
+            required=True
+    )
+    p_make = subparsers.add_parser(
+            "make",
+            help="Setup a new deb project"
+    )
+    p_make.add_argument(
+            "folder",
+            help="Pasta do deb"
+    )
+    p_make.add_argument(
+            "-R",
+            "--remove-folder",
+            help="Reset the deb folders/files if it doesn't exists. (Note: This command does not reset the project.)",
+            action="store_true"
+    )
+    p_make.add_argument(
+            "-v",
+            "--verbose",
+            help="printa o log inteiro.",
+            action="store_true"
+    )
+    p_make.set_defaults(func=make)
+
+    p_init = subparsers.add_parser(
+            "init",
+            help="Cria um projeto .dkp em uma pasta."
+    )
+    p_init.add_argument(
+            "-F",
+            "--folder",
+            help="pasta para criar o projeto"
+    )
+    p_init.add_argument(
+            "-R",
+            "--remove-dkp",
+            help="remove o projeto.",
+            action="store_true"
+    )
+
+    p_init.set_defaults(func=init)
+
+
+
+    args = parser.parse_args()
+    return args
+
+if __name__ == "__main__":
+    
+    logger.info("executing parser..")
+    args = parser_cmd()
+    args.func(args)

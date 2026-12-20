@@ -1,0 +1,6 @@
+Package: Test
+            Version: 1.0.0
+            Architecture: all
+            Maintainer: joão <example@gmail.com>
+            Depends: python
+            Description: 

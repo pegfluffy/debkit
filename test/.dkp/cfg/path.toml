@@ -1,0 +1,36 @@
+dkp_path = "/data/data/com.termux/files/home/.debkit/test/.dkp"
+actual_path = "/data/data/com.termux/files/home/.debkit/test"
+debian_path = "/data/data/com.termux/files/home/.debkit/test/DEBIAN"
+
+[[files_path]]
+name = "bin"
+
+[files_path.where]
+loc1 = "None"
+loc2 = "/data/data/com.termux/files/home/.debkit/test/data/data/com.termux/files/usr/bin"
+
+[[add_queue_files]]
+name = "bin_files"
+type = "queue_debian"
+
+[add_queue_files.files.cfg]
+name = "cfg"
+type = "config"
+
+[add_queue_files.files.cfg.where]
+loc1 = "None"
+loc2 = "/data/data/com.termux/files/home/.debkit/test/.dkp/queue/bin.toml"
+
+[add_queue_files.files.normal]
+name = "bin"
+use = "files_path.bin"
+
+[add_queue_files.files.normal.where]
+loc1 = "None"
+loc2 = "/data/data/com.termux/files/home/.debkit/test/data/data/com.termux/files/usr/bin"
+
+[cfg_paths]
+path_cfg = "/data/data/com.termux/files/home/.debkit/test/.dkp/cfg/path.toml"
+
+[deb_paths]
+exists = true
