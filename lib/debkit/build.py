@@ -18,6 +18,7 @@ import io
 import sys
 import tarfile
 import time
+import tomllib
 from pathlib import Path
 
 REQUIRED = ("Package", "Version", "Architecture", "Maintainer")
@@ -65,22 +66,24 @@ def clean_control(fields):
 
 
 def make_tar_gz(entries):
-    """entries: lista de (Path no disco ou None, nome no tar, bytes ou None)."""
+    """entries: (Path ou None, nome no tar, bytes ou None[, mode])."""
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-        for path, arcname, data in entries:
+        for entry in entries:
+            path, arcname, data = entry[:3]
+            mode = entry[3] if len(entry) > 3 else None
             if data is not None:
                 info = tarfile.TarInfo(arcname)
                 info.size = len(data)
-                info.mode = 0o644
+                info.mode = mode or 0o644
                 info.mtime = int(time.time())
                 tar.addfile(info, io.BytesIO(data))
                 continue
             info = tar.gettarinfo(str(path), arcname)
             info.uid = info.gid = 0
             info.uname = info.gname = "root"
-            info.mode = 0o755 if (path.is_dir()
-                                  or path.stat().st_mode & 0o111) else 0o644
+            info.mode = mode or (0o755 if (path.is_dir()
+                                  or path.stat().st_mode & 0o111) else 0o644)
             if path.is_dir():
                 tar.addfile(info)
             else:
@@ -120,18 +123,55 @@ def build(folder=".", output=None):
         if p.name != "control" and p.is_file():
             control_entries.append((p, "./" + p.name, None))
 
-    # data.tar.gz: payload (data/...), sem .dkp, sem DEBIAN, sem o .deb
+    # Payload: se houver fila (.dkp/queue/queue.toml, do `debkit add`),
+    # ela manda; senão, varre a pasta (data/...) como antes.
+    queue_path = root / ".dkp" / "queue" / "queue.toml"
+    queue = []
+    if queue_path.is_file():
+        with queue_path.open("rb") as fh:
+            queue = tomllib.load(fh).get("files", [])
+
     data_entries = []
-    for p in sorted(root.rglob("*")):
-        rel = p.relative_to(root)
-        if rel.parts[0] in SKIP_TOP or "__pycache__" in rel.parts:
-            continue
-        if p.resolve() == output_path:
-            continue
-        data_entries.append((p, "./" + rel.as_posix(), None))
-    if not any(p.is_file() for p, _, _ in data_entries):
-        sys.exit("erro: nenhum arquivo de payload fora de DEBIAN/ e .dkp/ "
-                 "(colocou o comando em data/data/com.termux/files/usr/bin/?)")
+    if queue:
+        seen_dirs = set()
+        for entry in queue:
+            source = Path(entry["source"])
+            if not source.is_absolute():
+                source = root / source
+            if not source.exists():
+                sys.exit(f"erro: arquivo da fila sumiu: {entry['source']} "
+                         "(veja 'debkit status')")
+            dest = entry["dest"].strip("/")
+            mode = int(entry.get("mode", "644"), 8)
+            if dest.startswith("DEBIAN/"):
+                control_entries.append(
+                    (source, "./" + dest.removeprefix("DEBIAN/"), None, mode))
+                continue
+            parts = dest.split("/")[:-1]
+            for i in range(1, len(parts) + 1):
+                folder = "./" + "/".join(parts[:i])
+                if folder not in seen_dirs:
+                    seen_dirs.add(folder)
+                    data_entries.append((root, folder, None, 0o755))
+            if source.is_dir():
+                for p in sorted([source, *source.rglob("*")]):
+                    rel = p.relative_to(source.parent)
+                    arc = "./" + "/".join(parts + [rel.as_posix()])
+                    data_entries.append(
+                        (p, arc, None, 0o755 if p.is_dir() else None))
+            else:
+                data_entries.append((source, "./" + dest, None, mode))
+    else:
+        for p in sorted(root.rglob("*")):
+            rel = p.relative_to(root)
+            if rel.parts[0] in SKIP_TOP or "__pycache__" in rel.parts:
+                continue
+            if p.resolve() == output_path:
+                continue
+            data_entries.append((p, "./" + rel.as_posix(), None))
+    if not any(p.is_file() for p, _, *_ in data_entries):
+        sys.exit("erro: nenhum arquivo de payload. Use 'debkit add' ou "
+                 "coloque o comando em data/data/com.termux/files/usr/bin/")
 
     deb = b"!<arch>\n" + b"".join([
         ar_member("debian-binary", b"2.0\n"),
