@@ -181,6 +181,7 @@ def parser_cmd():
 
     debkit.add_build_parser(subparsers)
     debkit.add_queue_parsers(subparsers)
+    debkit.add_config_parser(subparsers)
 
 
 
