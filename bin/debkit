@@ -179,6 +179,8 @@ def parser_cmd():
 
     p_init.set_defaults(func=init)
 
+    debkit.add_build_parser(subparsers)
+
 
 
     args = parser.parse_args()
