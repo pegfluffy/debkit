@@ -1,0 +1,5 @@
+[[files]]
+source = "jag"
+type = "bin/bash"
+dest = "data/data/com.termux/files/usr/bin/jag"
+mode = "755"

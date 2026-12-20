@@ -67,8 +67,13 @@ class ProjectSdk:
                     )
                 )
         )
+        self.usr_path = os.path.join(self.files_path,"usr")
+        self.usrs_paths = (os.path.join(self.usr_path, "bin"), os.path.join(self.usr_path, "share"), os.path.join(self.usr_path, "lib"))
+
         os.makedirs(self.cfg_path, exist_ok=True)
         os.makedirs(self.queue_path, exist_ok=True)
+        for i in self.usrs_paths:
+            os.makedirs(i, exist_ok=True)
 
         self.path_config = os.path.join(
             self.cfg_path, "path.toml"
