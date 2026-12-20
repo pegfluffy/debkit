@@ -68,7 +68,11 @@ def clean_control(fields):
 def make_tar_gz(entries):
     """entries: (Path ou None, nome no tar, bytes ou None[, mode])."""
     buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+    # GNU_FORMAT: o formato padrão do Python é PAX, e o dpkg do
+    # Termux rejeita os headers PAX (type 'x') que ele gera para
+    # mtimes fracionários. O dpkg-deb usa GNU.
+    with tarfile.open(fileobj=buf, mode="w:gz",
+                      format=tarfile.GNU_FORMAT) as tar:
         for entry in entries:
             path, arcname, data = entry[:3]
             mode = entry[3] if len(entry) > 3 else None
@@ -81,6 +85,7 @@ def make_tar_gz(entries):
                 continue
             info = tar.gettarinfo(str(path), arcname)
             info.uid = info.gid = 0
+            info.mtime = int(info.mtime)
             info.uname = info.gname = "root"
             info.mode = mode or (0o755 if (path.is_dir()
                                   or path.stat().st_mode & 0o111) else 0o644)
