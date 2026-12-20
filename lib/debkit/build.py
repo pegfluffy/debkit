@@ -162,13 +162,16 @@ def build(folder=".", output=None):
             else:
                 data_entries.append((source, "./" + dest, None, mode))
     else:
-        for p in sorted(root.rglob("*")):
-            rel = p.relative_to(root)
-            if rel.parts[0] in SKIP_TOP or "__pycache__" in rel.parts:
-                continue
-            if p.resolve() == output_path:
-                continue
-            data_entries.append((p, "./" + rel.as_posix(), None))
+        # Sem fila: só a árvore data/ é payload. Arquivos-fonte na raiz
+        # do projeto (o jag, a pasta da lib...) não entram no .deb.
+        data_root = root / "data"
+        if data_root.is_dir():
+            data_entries.append((data_root, "./data", None))
+            for p in sorted(data_root.rglob("*")):
+                rel = p.relative_to(root)
+                if "__pycache__" in rel.parts or p.resolve() == output_path:
+                    continue
+                data_entries.append((p, "./" + rel.as_posix(), None))
     if not any(p.is_file() for p, _, *_ in data_entries):
         sys.exit("erro: nenhum arquivo de payload. Use 'debkit add' ou "
                  "coloque o comando em data/data/com.termux/files/usr/bin/")

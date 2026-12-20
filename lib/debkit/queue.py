@@ -4,6 +4,8 @@
     debkit add <arquivo> [tipo] [-E <caminho extra>]
     debkit status
     debkit remove <nome>
+    debkit commit [-m "mensagem"]
+    debkit log
 
 Tipos e destinos (dentro do .deb):
     bin/python   -> data/data/com.termux/files/usr/bin/<nome>   (executável)
@@ -16,13 +18,23 @@ Tipos e destinos (dentro do .deb):
 Sem tipo, tenta detectar pelo nome/shebang; se não der, pergunta
 (com questionary, se estiver instalado) ou lista os tipos.
 
-A fila fica em .dkp/queue/queue.toml. O `add` só registra (não copia):
-o `build` lê a fila e pega a versão atual dos arquivos, igual ao
-staging do git.
+A fila fica em .dkp/queue/queue.toml. O `add` só registra (não copia),
+igual ao staging do git; o `commit` copia os itens da fila para os
+alvos deles dentro do projeto (data/.../usr/bin, DEBIAN/, ...),
+registra a mensagem em .dkp/commits.toml e limpa a fila. O `build`
+lê a fila se ela tiver itens; depois do commit, varre os alvos já
+copiados.
 """
+import shutil
 import sys
 import tomllib
+from datetime import datetime
 from pathlib import Path
+
+try:
+    from .config import get_config
+except ImportError:  # rodando o arquivo solto, fora do pacote
+    get_config = lambda name, root=None: False
 
 TYPES = ("bin/python", "bin/bash", "control/bin",
          "share/file", "lib/file", "lib/path")
@@ -178,6 +190,8 @@ def add(file, tipo=None, extra=None):
     save_queue(root, files)
     verb = "atualizado na fila" if replaced else "adicionado à fila"
     print(f"{verb}: {source_rel} ({tipo}) -> {dest}")
+    if get_config("queue.auto_commit", root):
+        commit(f"auto-commit: add {source_rel} ({tipo})", only_dest=dest)
     return files[-1]
 
 
@@ -209,6 +223,108 @@ def remove(name):
     return kept
 
 
+def commits_file(root):
+    return root / ".dkp" / "commits.toml"
+
+
+def load_commits(root):
+    path = commits_file(root)
+    if not path.is_file():
+        return []
+    with path.open("rb") as fh:
+        return tomllib.load(fh).get("commits", [])
+
+
+def save_commits(root, commits):
+    path = commits_file(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = []
+    for entry in commits:
+        lines.append("[[commits]]")
+        for key in ("message", "date"):
+            value = str(entry[key]).replace("\\", "\\\\").replace('"', '\\"')
+            lines.append(f'{key} = "{value}"')
+        files = ", ".join(
+            '"' + str(f).replace("\\", "\\\\").replace('"', '\\"') + '"'
+            for f in entry["files"])
+        lines.append(f"files = [{files}]")
+        lines.append("")
+    path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def commit(message=None, only_dest=None):
+    """Copia os itens da fila para os alvos e limpa a fila."""
+    root = find_project()
+    queued = load_queue(root)
+    files = [e for e in queued if e["dest"] == only_dest] \
+        if only_dest else queued
+    if not files:
+        sys.exit("nada para commitar: a fila está vazia. "
+                 "Use 'debkit add <arquivo>' primeiro.")
+    if not message:
+        try:
+            import questionary
+            message = questionary.text("Mensagem do commit:").ask()
+        except ImportError:
+            message = None
+    if not message:
+        sys.exit('erro: informe a mensagem com -m "mensagem".')
+
+    # Confere tudo antes de copiar qualquer coisa.
+    plan = []
+    for entry in files:
+        source = Path(entry["source"])
+        if not source.is_absolute():
+            source = root / source
+        if not source.exists():
+            sys.exit(f"erro: arquivo da fila sumiu: {entry['source']} "
+                     "(veja 'debkit status')")
+        plan.append((source, root / entry["dest"],
+                     int(entry.get("mode", "644"), 8), entry))
+
+    for source, target, mode, entry in plan:
+        if source.is_dir():
+            shutil.copytree(source, target, dirs_exist_ok=True)
+            for p in [target, *target.rglob("*")]:
+                if p.is_dir():
+                    p.chmod(0o755)
+                elif p.stat().st_mode & 0o111:
+                    p.chmod(0o755)
+                else:
+                    p.chmod(0o644)
+        else:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+            target.chmod(mode)
+        print(f"  {entry['source']} -> {entry['dest']}")
+
+    commits = load_commits(root)
+    commits.append({
+        "message": message,
+        "date": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "files": [e["dest"] for e in files],
+    })
+    save_commits(root, commits)
+    save_queue(root, [e for e in queued if e not in files])
+    rest = len(queued) - len(files)
+    print(f'commit: "{message}" ({len(files)} arquivo(s)'
+          + (f", {rest} ainda na fila)" if rest else ", fila limpa)"))
+    return commits[-1]
+
+
+def log():
+    root = find_project()
+    commits = load_commits(root)
+    if not commits:
+        print("nenhum commit ainda.")
+        return commits
+    for entry in reversed(commits):
+        print(f"{entry['date']}  {entry['message']}")
+        for f in entry["files"]:
+            print(f"    {f}")
+    return commits
+
+
 def add_queue_parsers(subparsers):
     """Encaixa no argparse do bin/debkit: add_queue_parsers(subparsers)."""
     p_add = subparsers.add_parser(
@@ -229,3 +345,13 @@ def add_queue_parsers(subparsers):
         "remove", help="tira um arquivo da fila")
     p_remove.add_argument("name", help="nome do arquivo na fila")
     p_remove.set_defaults(func=lambda args: remove(args.name))
+
+    p_commit = subparsers.add_parser(
+        "commit", help="copia os itens da fila para os alvos")
+    p_commit.add_argument("-m", "--message",
+                          help="mensagem do commit")
+    p_commit.set_defaults(func=lambda args: commit(args.message))
+
+    p_log = subparsers.add_parser(
+        "log", help="mostra os commits já feitos")
+    p_log.set_defaults(func=lambda args: log())
